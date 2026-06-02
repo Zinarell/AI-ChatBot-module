@@ -1,58 +1,74 @@
-import pymorphy3
+import csv
 import re
 import pdfplumber
-import csv
+import pymorphy3
+
+INPUT_PDF = 'lesson.pdf'
+OUTPUT_CSV = 'lesson_base.csv'
 
 morph = pymorphy3.MorphAnalyzer()
+STOPWORDS = {"и", "в", "на", "с", "по", "а", "но", "или", "что", "как", "это", "не", "же", "бы", "ли", "тот", "так", "о"}
 
-# Простой список стоп-слов (можно расширить)
-STOPWORDS = {"и", "в", "на", "с", "по", "а", "но", "или", "что", "как", "это", "не"}
+def tokenize(text):
+    words = re.findall(r'[а-яёa-z0-9]+', text.lower())
+    return [
+        morph.parse(w)[0].normal_form
+        for w in words
+        if w not in STOPWORDS and len(w) > 2
+    ]
+
+
+def chunk_text(text, max_words=130, overlap=25):
+    """Надёжная нарезка: сначала по абзацам, потом по длине с перекрытием"""
+    # Чистим одиночные переносы, сохраняем двойные
+    cleaned = re.sub(r'(?<!\n)\n(?!\n)', ' ', text)
+    paragraphs = [p.strip() for p in cleaned.split('\n\n') if len(p.strip()) > 10]
+    
+    chunks = []
+    for para in paragraphs:
+        words = para.split()
+        if len(words) <= max_words:
+            chunks.append(para)
+            continue
+            
+        # Длинный абзац режем по словам с overlap
+        for i in range(0, len(words), max_words):
+            chunk_words = words[i:i+max_words]
+            chunks.append(" ".join(chunk_words))
+            # Готовим overlap для следующего куска
+            if len(chunk_words) > overlap:
+                words[i+max_words:i+max_words] = chunk_words[-overlap:]
+                
+    return chunks
 
 def tokenize_and_lemmatize(text: str) -> list[str]:
-    # 1. Вытаскиваем слова (кириллица + латиница + цифры)
-    raw_tokens = re.findall(r'[а-яёa-z0-9]+', text.lower())
-    # 2. Лемматизируем и убираем стоп-слова
-    lemmas = [
-        morph.parse(token)[0].normal_form
-        for token in raw_tokens
-        if token not in STOPWORDS
-    ]
-    return lemmas
+    raw = re.findall(r'[а-яёa-z0-9]+', text.lower())
+    return [morph.parse(t)[0].normal_form for t in raw if t not in STOPWORDS]
 
-# def open_pdf(filepath):
-#     with pdfplumber.open(filepath) as pdf:
-#         text = "\n".join(page.extract_text() for page in pdf.pages)
+def main():
+    print(f"📖 Читаю {INPUT_PDF}...")
+    full_text = ""
+    with pdfplumber.open(INPUT_PDF) as pdf:
+        for page in pdf.pages:
+            full_text += page.extract_text() + "\n\n"
 
-#         lemmas = tokenize_and_lemmatize(text)
+    print("✂️ Нарезаю на чанки...")
+    raw_chunks = chunk_text(full_text)
+    
+    dataset = []
+    for chunk in raw_chunks:
+        tokens = tokenize(chunk)
+        if tokens:
+            dataset.append([chunk, " ".join(tokens)])
 
-#     return lemmas
-
-# print(open_pdf('lesson.pdf'))
-
-def load_pdf_chunks(filepath: str, min_chunk_len: int = 30) -> tuple[list[str], list[list[str]]]:
-    # 1. Извлечение
-    with pdfplumber.open(filepath) as pdf:
-        raw_text = "\n".join(page.extract_text() for page in pdf.pages)
-
-    # 2. Очистка от "ломаных" переносов строк (типичная проблема PDF)
-    clean_text = re.sub(r'(?<!\n)\n(?!\n)', ' ', raw_text)  # одиночные \n → пробел
-    clean_text = re.sub(r'\n{2,}', '\n\n', clean_text)      # множественные \n → один абзац
-
-    # 3. Разбиение на чанки (по абзацам)
-    chunks = [c.strip() for c in clean_text.split('\n\n') if len(c.strip()) >= min_chunk_len]
-
-    # 4. Параллельная обработка
-    original_chunks = chunks
-    tokenized_corpus = [tokenize_and_lemmatize(chunk) for chunk in chunks]
-
-    return original_chunks, tokenized_corpus
-
-
-def save_to_csv(filepath: str, data: list[list[str]]):
-    with open(filepath, 'w', newline='', encoding='utf-8') as f:
+    print(f"💾 Сохраняю {len(dataset)} чанков в {OUTPUT_CSV}...")
+    with open(OUTPUT_CSV, 'w', encoding='utf-8', newline='') as f:
         writer = csv.writer(f)
-        writer.writerows(data)
+        writer.writerow(['text', 'tokens'])
+        writer.writerows(dataset)
 
+    print("✅ Готово!")
+        
 
-data = load_pdf_chunks('lesson.pdf')
-save_to_csv('data.csv', data)
+if __name__ == '__main__':
+    main()

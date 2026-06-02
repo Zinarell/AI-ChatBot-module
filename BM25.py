@@ -4,26 +4,28 @@ from rank_bm25 import BM25Okapi
 import re
 
 
+
 def load_corpus_from_csv(filepath):
-    corpus = []
-    # utf-8-sig убирает BOM, если файл создан в Excel
+    texts = []
+    tokenized_corpus = []
     with open(filepath, 'r', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         for row in reader:
-            # Ожидаем колонку "text" или "chunk"
-            text = row.get('text') or row.get('chunk')
-            if text and text.strip():
-                corpus.append(text.strip())
-    return corpus
+            if row.get('text') and row.get('tokens'):
+                texts.append(row['text'].strip())
+                # Разбиваем сохранённые токены обратно в список
+                tokenized_corpus.append(row['tokens'].split())
+    return texts, tokenized_corpus
 
 
 # 1. Подготовка базы знаний
-knowledge_base = load_corpus_from_csv('knowledge.csv')
+knowledge_base, tokenized_corpus = load_corpus_from_csv('lesson_base.csv')
+
 
 
 
 # 3. Индексируем BM25
-bm25 = BM25Okapi(knowledge_base)
+bm25 = BM25Okapi(tokenized_corpus)
 
 # 4. Поиск
 def search_bm25(query_tokens, top_k=2):
@@ -32,6 +34,10 @@ def search_bm25(query_tokens, top_k=2):
     return [(knowledge_base[i], scores[i]) for i in top_idx]
 
 # Тест
-results = search_bm25("Конструкция for в Python")
-for doc, score in results:
-    print(f"⭐ {score:.3f} | {doc}")
+if __name__ == '__main__':
+    # Тест должен передавать список токенов, а не строку
+    from file_convertor import tokenize_and_lemmatize
+    query = "Что такое стек?"
+    results = search_bm25(tokenize_and_lemmatize(query))
+    for doc, score in results:
+        print(f"⭐ {score:.3f} | {doc[:100]}...")
